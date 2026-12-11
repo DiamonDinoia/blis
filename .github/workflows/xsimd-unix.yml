@@ -16,6 +16,7 @@ jobs:
           - { os: ubuntu-24.04-arm, config: altra }
           - { os: macos-15, config: firestorm }
           - { os: ubuntu-24.04, config: auto }
+          - { os: ubuntu-24.04, config: zen3 }
     name: ${{ matrix.os }} ${{ matrix.config }}
     runs-on: ${{ matrix.os }}
     steps:
