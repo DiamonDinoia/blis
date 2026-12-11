@@ -194,7 +194,7 @@ XSIMD_INLINE std::array<xsimd::batch<T, Arch>, MR * NV> kloop( dim_t k, const T*
 		poet::static_for<0, NV>( [&]( auto j ) { bv[ j ] = V::load_unaligned( bp + j * L ); } );
 
 		// NEON: A as MR / L vectors, and a by-element fma per row.
-		std::array<V, MR / L + 1> av;
+		std::array<V, ( MR + L - 1 ) / L> av;
 		constexpr bool lane = native_target<T>.lane && MR % L == 0;
 		if constexpr ( lane )
 			poet::static_for<0, MR / L>( [&]( auto v ) { av[ v ] = V::load_unaligned( ap + v * L ); } );

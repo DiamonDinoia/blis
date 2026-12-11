@@ -46,8 +46,11 @@
 #include <fstream>
 #include <numeric>
 #include <string>
+#include <type_traits>
 
+#ifdef __linux__
 #include <unistd.h>
+#endif
 
 // The reference kernels of this configuration: the level-1 xsimd kernels
 // call them for the cases they do not vectorize.
@@ -109,15 +112,6 @@ struct caches
 	cache level[ 3 ]; // L1 data, L2, L3; size 0: not known
 };
 
-// The first line of a file, without the newline; empty if it is missing.
-std::string read_line( const std::string& path )
-{
-	std::ifstream f( path );
-	std::string line;
-	std::getline( f, line );
-	return line;
-}
-
 // Number of CPUs in a sysfs list such as "0-3,8".
 constexpr long count_cpus( const char* s )
 {
@@ -139,6 +133,16 @@ constexpr long count_cpus( const char* s )
 }
 static_assert( count_cpus( "3-4\n" ) == 2 && count_cpus( "12-15" ) == 4, "cpu list" );
 static_assert( count_cpus( "0,2,4-7,10\n" ) == 7 && count_cpus( "5" ) == 1, "cpu list" );
+
+#ifdef __linux__
+// The first line of a file, without the newline; empty if it is missing.
+std::string read_line( const std::string& path )
+{
+	std::ifstream f( path );
+	std::string line;
+	std::getline( f, line );
+	return line;
+}
 
 // A sysfs number such as "48K"; 0 if the file is missing.
 long read_size( const std::string& path )
@@ -180,6 +184,9 @@ caches query_caches()
 		}
 	return c;
 }
+#else
+caches query_caches() { return {}; }
+#endif
 
 // Sets the xsimd gemm and gemmtrsm kernels for type T and their blocksizes,
 // and the reference packm and trsm kernels: they read MR and NR from the

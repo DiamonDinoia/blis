@@ -43,6 +43,8 @@
 
 #include "blis.h"
 
+#include <cmath>
+
 #include <poet/poet.hpp>
 #include <xsimd/xsimd.hpp>
 
@@ -227,7 +229,7 @@ void amaxv( amaxv_params, BLIS_CNTX_PARAM )
 	constexpr dim_t L = V::size;
 	const T* p = static_cast<const T*>( x );
 	V m( T( -1 ) );
-	auto nan = V( T( 0 ) ) != V( T( 0 ) );
+	xsimd::batch_bool<T, Arch> nan( false );
 	dim_t i = 0;
 	for ( ; i + L <= n; i += L )
 	{

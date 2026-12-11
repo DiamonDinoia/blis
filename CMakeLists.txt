@@ -171,8 +171,9 @@ if(BUILD_TESTING)
     add_subdirectory(testsuite)
     blis_register_testsuite_tests()
     # The test instantiates more kernel shapes, so it needs the ISA flags of
-    # one configuration: a family build has several and skips it.
-    if(BLIS_ENABLE_XSIMD_KERNELS AND BLIS_CONFIG_NAME IN_LIST BLIS_CONFIG_LIST)
+    # one configuration: a family build has several and skips it. It calls
+    # context init functions that the shared library does not export.
+    if(BLIS_ENABLE_XSIMD_KERNELS AND BLIS_ENABLE_STATIC AND BLIS_CONFIG_NAME IN_LIST BLIS_CONFIG_LIST)
         set(BLIS_CXXLANGFLAGS -std=c++17) # POET needs C++17; scoped to this block
         blis_get_cxxflags(${BLIS_CONFIG_NAME} kernel _xsimd_test_flags)
         blis_flag_group(_xsimd_test_group ${_xsimd_test_flags})
@@ -180,7 +181,7 @@ if(BUILD_TESTING)
         target_compile_options(test_xsimd PRIVATE ${_xsimd_test_group})
         target_include_directories(test_xsimd PRIVATE
             "${PROJECT_BINARY_DIR}/include" "${BLIS_SOURCE_DIR}/ref_kernels/xsimd")
-        target_link_libraries(test_xsimd PRIVATE ${BLIS_LINK_TARGET} xsimd poet::poet)
+        target_link_libraries(test_xsimd PRIVATE blis_static xsimd poet::poet)
         add_test(NAME xsimd COMMAND test_xsimd)
     endif()
     # blastest drivers call lsame_/xerbla_, which may be omitted from the
