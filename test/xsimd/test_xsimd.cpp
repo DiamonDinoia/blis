@@ -333,6 +333,14 @@ double max_rel_diff( obj_t* x, obj_t* y )
 	return den > 0 ? num / den : num;
 }
 
+// gemm without the sup path: below the MT, NT or KT threshold of a
+// dimension, sup kernels run instead of the gemm microkernel.
+rntm_t* no_sup()
+{
+	static rntm_t r = [] { rntm_t x = BLIS_RNTM_INITIALIZER; bli_rntm_disable_l3_sup( &x ); return x; }();
+	return &r;
+}
+
 // gemm through the overridden context against the native one, pointwise.
 // Sizes cross the MR, NR, MC, KC and NC edges of both contexts.
 template <typename T>
@@ -368,8 +376,8 @@ long check_gemm( const cntx_t* mine, const cntx_t* native )
 		bli_copym( &c1, &c2 );
 		bli_obj_set_onlytrans( ta, &a );
 		bli_obj_set_onlytrans( tb, &b );
-		bli_gemm_ex( &alpha, &a, &b, &beta, &c1, mine, nullptr );
-		bli_gemm_ex( &alpha, &a, &b, &beta, &c2, native, nullptr );
+		bli_gemm_ex( &alpha, &a, &b, &beta, &c1, mine, no_sup() );
+		bli_gemm_ex( &alpha, &a, &b, &beta, &c2, native, no_sup() );
 		const double d = max_rel_diff<T>( &c1, &c2 );
 		if ( !( d <= tol ) && fails++ < 3 )
 			say( "  ", tname<T>(), " gemm m=", m, " n=", n, " k=", k, " ta=", at, " tb=", bt, " crow=", crow,
@@ -759,7 +767,7 @@ void bench_l3( const cntx_t* mine, const cntx_t* native )
 		}
 		const int  reps  = n <= 512 ? 20 : 5;
 		const auto gemm  = best_of( reps, native, mine,
-		                            [&]( const cntx_t* x ) { bli_gemm_ex( &BLIS_ONE, &a, &b, &BLIS_ONE, &c, x, nullptr ); } );
+		                            [&]( const cntx_t* x ) { bli_gemm_ex( &BLIS_ONE, &a, &b, &BLIS_ONE, &c, x, no_sup() ); } );
 		// A lower triangular with a dominant diagonal; b restarts from b0.
 		T* pa = static_cast<T*>( bli_obj_buffer( &a ) );
 		for ( dim_t i = 0; i < n; ++i ) pa[ i * ( bli_obj_col_stride( &a ) + 1 ) ] += T( n );

@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04-arm, config: armv8a }
+          - { os: ubuntu-24.04-arm, config: altra }
           - { os: macos-15, config: firestorm }
           - { os: ubuntu-24.04, config: auto }
     name: ${{ matrix.os }} ${{ matrix.config }}
