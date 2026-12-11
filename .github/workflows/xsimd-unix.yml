@@ -1,0 +1,36 @@
+name: xsimd Unix probe
+
+# Not CI. Builds the opt-in xsimd kernels on hardware the laptop lacks and
+# runs test_xsimd and its bench report: NEON (Linux arm64, macOS arm64) and
+# the host x86 configuration (auto).
+on:
+  push:
+    branches: ['probe/**']
+
+jobs:
+  unix:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04-arm, config: armv8a }
+          - { os: macos-15, config: firestorm }
+          - { os: ubuntu-24.04, config: auto }
+    name: ${{ matrix.os }} ${{ matrix.config }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Host
+        run: uname -a; (lscpu || sysctl -n machdep.cpu.brand_string) 2>/dev/null | head -20
+      - name: Configure
+        run: cmake -S . -B _build -DCMAKE_BUILD_TYPE=Release -DBLIS_CONFIG=${{ matrix.config }} -DBLIS_ENABLE_XSIMD_KERNELS=ON
+      - name: Build
+        run: cmake --build _build -j 4
+      - name: test_xsimd
+        run: cd _build && ctest --no-tests=error -R '^xsimd$' -V
+      - name: Report
+        run: cd _build && ./test_xsimd bench
+      - if: failure() && contains(github.event.head_commit.message, '[tmate]')
+        uses: mxschmitt/action-tmate@v3
+        with:
+          limit-access-to-actor: true
