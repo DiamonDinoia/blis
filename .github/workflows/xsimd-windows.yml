@@ -52,6 +52,8 @@ jobs:
       - name: Tools
         shell: bash
         run: |
+          # The image's clang 20 is older than its MSVC STL accepts (STL1000).
+          choco upgrade llvm -y --no-progress > /dev/null
           pip install --quiet ninja
           clang --version
           cmake --version
