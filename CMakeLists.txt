@@ -182,6 +182,7 @@ if(BUILD_TESTING)
         target_include_directories(test_xsimd PRIVATE
             "${PROJECT_BINARY_DIR}/include" "${BLIS_SOURCE_DIR}/ref_kernels/xsimd")
         target_link_libraries(test_xsimd PRIVATE blis_static xsimd poet::poet)
+        target_compile_definitions(test_xsimd PRIVATE NOMINMAX)
         add_test(NAME xsimd COMMAND test_xsimd)
     endif()
     # blastest drivers call lsame_/xerbla_, which may be omitted from the

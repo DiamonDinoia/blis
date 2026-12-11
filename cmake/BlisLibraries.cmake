@@ -91,6 +91,8 @@ if(BLIS_ENABLE_XSIMD_KERNELS)
         # drops AVX-512 on skx, for one).
         blis_add_objects(blis_obj_xsimdkern_${c} CONFIG ${c} CLASS kernel SOURCES ${XSIMDKERN_SRC})
         target_link_libraries(blis_obj_xsimdkern_${c} PRIVATE xsimd poet::poet)
+        # windows.h (blis.h) must not define min and max: POET and xsimd call them.
+        target_compile_definitions(blis_obj_xsimdkern_${c} PRIVATE NOMINMAX)
     endforeach()
     set(BLIS_CXXLANGFLAGS ${_cxxlang_saved})
     target_compile_definitions(blis_obj_frame PRIVATE BLIS_ENABLE_XSIMD_KERNELS)
