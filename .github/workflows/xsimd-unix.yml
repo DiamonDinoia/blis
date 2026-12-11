@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04-arm, config: altra }
+          - { os: ubuntu-24.04-arm, config: cortexa57 }
           - { os: macos-15, config: firestorm }
           - { os: ubuntu-24.04, config: auto }
           - { os: ubuntu-24.04, config: zen3 }
@@ -35,3 +35,13 @@ jobs:
         uses: mxschmitt/action-tmate@v3
         with:
           limit-access-to-actor: true
+
+  # Control: altra without xsimd. Shows whether the native context alone
+  # fails the stack buffer check in bli_gks_register_cntx.
+  altra-native:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B _build -DCMAKE_BUILD_TYPE=Release -DBLIS_CONFIG=altra
+      - run: cmake --build _build -j 4
+      - run: cd _build && ctest --no-tests=error -R blis-test-fast --output-on-failure
