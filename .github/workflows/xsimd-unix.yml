@@ -38,4 +38,4 @@ jobs:
           awk '/fmla.*\.s\[/ {lane++} /fmla.*\.4s$/ {vec++} /\tdup\t/ {dup++} /ldr\tq|ldp\tq|ld1\t/ {ldq++} /(str|stp)\tq.*sp/ {spill++} END {print "fmla-by-element",lane,"fmla-vector",vec,"dup",dup,"q-loads",ldq,"q-stores-to-sp",spill}' k.s
           if [ "$CC" = gcc-13 ]; then cat k.s; fi
       - name: Microkernel bench
-        run: cd _build && ./test_xsimd bench > bench.txt; grep -E "^arch|microkernel|^  native |^  xsimd " bench.txt
+        run: cd _build && ./test_xsimd bench
