@@ -174,6 +174,14 @@ inline void prefetch_for_write( [[maybe_unused]] const void* p )
 #endif
 }
 
+// Forces inlining of a lambda (POET undefines its own macro). gcc 13 for
+// aarch64 keeps the k step out of line and acc in memory: half speed.
+#if defined(__GNUC__) || defined(__clang__)
+#define BLI_XSIMD_INLINE_LAMBDA __attribute__((always_inline))
+#else
+#define BLI_XSIMD_INLINE_LAMBDA
+#endif
+
 // acc = A * B over k steps, one MR x NR tile in registers, NR = NV * lanes.
 // A is packed as MR-element columns, B as NR-element rows (BBM = BBN = 1).
 // Forced inline: gemm and gemmtrsm both call it, and an out-of-line copy
@@ -188,7 +196,7 @@ XSIMD_INLINE std::array<xsimd::batch<T, Arch>, MR * NV> kloop( dim_t k, const T*
 	std::array<V, MR * NV> acc{};
 
 	// One rank-1 update: C_r += a(:,p) * b(p,:).
-	const auto step = [&]( const T* ap, const T* bp )
+	const auto step = [&]( const T* ap, const T* bp ) BLI_XSIMD_INLINE_LAMBDA
 	{
 		std::array<V, NV> bv;
 		poet::static_for<0, NV>( [&]( auto j ) { bv[ j ] = V::load_unaligned( bp + j * L ); } );
