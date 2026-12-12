@@ -27,15 +27,15 @@ jobs:
         run: cmake -S . -B _build -DCMAKE_BUILD_TYPE=Release -DBLIS_CONFIG=cortexa57 -DBLIS_ENABLE_XSIMD_KERNELS=ON
       - name: Build
         run: cmake --build _build -j 4 --target test_xsimd
-      - name: Histogram of the xsimd float gemm kernels
+      - name: Histogram of the xsimd float 8x3v gemm kernel
         run: |
           cd _build
-          for s in $(nm test_xsimd | awk '/gemmIfN5xsimd/ && / [tT] / {print $3}'); do
-            echo "== $(echo $s | c++filt | cut -c1-150)"
-            objdump -d --no-show-raw-insn --disassemble=$s test_xsimd | awk '
-              /fmla.*\.s\[/ {lane++} /fmla.*v[0-9]+\.4s, v[0-9]+\.4s, v[0-9]+\.4s$/ {vec++}
-              /\tdup\t/ {dup++} /\tld1r\t/ {ld1r++} /ldr\tq|ldp\tq|ld1\t/ {ldq++} /str\tq.*sp|stp\tq.*sp/ {spill++} /\tb\.|\tcbnz|\tcbz/ {br++}
-              END {printf "fmla-by-element %d fmla-vector %d dup %d ld1r %d q-loads %d q-stores-to-sp %d branches %d\n", lane, vec, dup, ld1r, ldq, spill, br}'
-          done
+          nm test_xsimd | grep -c 'gemmIf' || true
+          s=$(nm test_xsimd | grep 'gemmIfN5xsimd6neon64ELi8ELi3ELi1E' | awk '{print $3}')
+          echo "symbol: $s"
+          objdump -d --no-show-raw-insn --disassemble=$s test_xsimd > k.s
+          wc -l k.s
+          awk '/fmla.*\.s\[/ {lane++} /fmla.*\.4s$/ {vec++} /\tdup\t/ {dup++} /ldr\tq|ldp\tq|ld1\t/ {ldq++} /(str|stp)\tq.*sp/ {spill++} END {print "fmla-by-element",lane,"fmla-vector",vec,"dup",dup,"q-loads",ldq,"q-stores-to-sp",spill}' k.s
+          grep -m40 -E "fmla|dup|ldr|ldp|ld1|subs|b\.ne|cbnz" k.s | head -60
       - name: Microkernel bench
-        run: cd _build && ./test_xsimd bench | sed -n '1,/level-1v/p' | grep -E "arch|microkernel|native |xsimd "
+        run: cd _build && ./test_xsimd bench > bench.txt; grep -E "^arch|microkernel|^  native |^  xsimd " bench.txt
