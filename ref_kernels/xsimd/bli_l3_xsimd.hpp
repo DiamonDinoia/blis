@@ -174,38 +174,14 @@ inline void prefetch_for_write( [[maybe_unused]] const void* p )
 #endif
 }
 
-// gcc 13 for aarch64 calls the k-loop lambdas out of line and keeps acc
-// in memory: half speed on Neoverse N2. POET undefines its own macro.
+// Inlines every call in the kernel, the lambdas too: gcc 13 for aarch64
+// otherwise calls them out of line and keeps acc in memory (half speed on
+// Neoverse N2).
 #if defined(__GNUC__) || defined(__clang__)
-#define BLI_XSIMD_INLINE_LAMBDA __attribute__((always_inline))
+#define BLI_XSIMD_FLATTEN __attribute__((flatten))
 #else
-#define BLI_XSIMD_INLINE_LAMBDA
+#define BLI_XSIMD_FLATTEN
 #endif
-
-// One rank-1 update: acc += a(:,p) * b(p,:).
-template <typename T, typename Arch, int MR, int NV>
-XSIMD_INLINE void kstep( std::array<xsimd::batch<T, Arch>, MR * NV>& acc, const T* ap, const T* bp )
-{
-	using V = xsimd::batch<T, Arch>;
-	constexpr int L = int( V::size );
-
-	std::array<V, NV> bv;
-	poet::static_for<0, NV>( [&]( auto j ) { bv[ j ] = V::load_unaligned( bp + j * L ); } );
-
-	// NEON: A as MR / L vectors, and a by-element fma per row.
-	std::array<V, ( MR + L - 1 ) / L> av;
-	constexpr bool lane = native_target<T>.lane && MR % L == 0;
-	if constexpr ( lane )
-		poet::static_for<0, MR / L>( [&]( auto v ) { av[ v ] = V::load_unaligned( ap + v * L ); } );
-	poet::static_for<0, MR>( [&]( auto i )
-	{
-		const V ai = lane ? V( av[ i / L ].get( i % L ) ) : V( ap[ i ] );
-		poet::static_for<0, NV>( [&]( auto j )
-		{
-			acc[ i * NV + j ] = xsimd::fma( ai, bv[ j ], acc[ i * NV + j ] );
-		} );
-	} );
-}
 
 // acc = A * B over k steps, one MR x NR tile in registers, NR = NV * lanes.
 // A is packed as MR-element columns, B as NR-element rows (BBM = BBN = 1).
@@ -214,21 +190,44 @@ XSIMD_INLINE void kstep( std::array<xsimd::batch<T, Arch>, MR * NV>& acc, const 
 template <typename T, typename Arch, int MR, int NV, int KU>
 XSIMD_INLINE std::array<xsimd::batch<T, Arch>, MR * NV> kloop( dim_t k, const T* a, const T* b )
 {
-	constexpr int NR = NV * int( xsimd::batch<T, Arch>::size );
+	using V = xsimd::batch<T, Arch>;
+	constexpr int L  = int( V::size );
+	constexpr int NR = NV * L;
 
-	std::array<xsimd::batch<T, Arch>, MR * NV> acc{};
+	std::array<V, MR * NV> acc{};
+
+	// One rank-1 update: C_r += a(:,p) * b(p,:).
+	const auto step = [&]( const T* ap, const T* bp )
+	{
+		std::array<V, NV> bv;
+		poet::static_for<0, NV>( [&]( auto j ) { bv[ j ] = V::load_unaligned( bp + j * L ); } );
+
+		// NEON: A as MR / L vectors, and a by-element fma per row.
+		std::array<V, ( MR + L - 1 ) / L> av;
+		constexpr bool lane = native_target<T>.lane && MR % L == 0;
+		if constexpr ( lane )
+			poet::static_for<0, MR / L>( [&]( auto v ) { av[ v ] = V::load_unaligned( ap + v * L ); } );
+		poet::static_for<0, MR>( [&]( auto i )
+		{
+			const V ai = lane ? V( av[ i / L ].get( i % L ) ) : V( ap[ i ] );
+			poet::static_for<0, NV>( [&]( auto j )
+			{
+				acc[ i * NV + j ] = xsimd::fma( ai, bv[ j ], acc[ i * NV + j ] );
+			} );
+		} );
+	};
 
 	// Not poet::dynamic_for: its out-of-line tail takes the body by
 	// reference, so acc escapes and clang keeps it in memory.
 	for ( dim_t q = k / KU; q != 0; --q )
 	{
-		poet::static_for<0, KU>( [&]( auto u ) BLI_XSIMD_INLINE_LAMBDA { kstep<T, Arch, MR, NV>( acc, a + u * MR, b + u * NR ); } );
+		poet::static_for<0, KU>( [&]( auto u ) { step( a + u * MR, b + u * NR ); } );
 		a += KU * MR;
 		b += KU * NR;
 	}
 	for ( dim_t q = k % KU; q != 0; --q )
 	{
-		kstep<T, Arch, MR, NV>( acc, a, b );
+		step( a, b );
 		a += MR;
 		b += NR;
 	}
@@ -239,7 +238,7 @@ XSIMD_INLINE std::array<xsimd::batch<T, Arch>, MR * NV> kloop( dim_t k, const T*
 // The kernel prefers row-stored C (cs_c == 1). Every other case, edge
 // tiles included, goes through a contiguous temporary tile.
 template <typename T, typename Arch, int MR, int NV, int KU>
-void gemm
+BLI_XSIMD_FLATTEN void gemm
      (
              dim_t      m,
              dim_t      n,
@@ -328,7 +327,7 @@ void gemm
 // The solve runs on the registers of the gemm update. Like the reference
 // kernel, it writes all of b11: packm fills the edge padding with zeros.
 template <typename T, typename Arch, int MR, int NV, int KU, bool Lower>
-void gemmtrsm
+BLI_XSIMD_FLATTEN void gemmtrsm
      (
              dim_t      m,
              dim_t      n,
