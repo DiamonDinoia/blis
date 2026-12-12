@@ -174,9 +174,15 @@ inline void prefetch_for_write( [[maybe_unused]] const void* p )
 #endif
 }
 
-// One rank-1 update: acc += a(:,p) * b(p,:). A function, not a lambda:
-// gcc 13 for aarch64 calls a lambda here out of line and keeps acc in
-// memory (half speed on Neoverse N2), and ignores always_inline on it.
+// gcc 13 for aarch64 calls the k-loop lambdas out of line and keeps acc
+// in memory: half speed on Neoverse N2. POET undefines its own macro.
+#if defined(__GNUC__) || defined(__clang__)
+#define BLI_XSIMD_INLINE_LAMBDA __attribute__((always_inline))
+#else
+#define BLI_XSIMD_INLINE_LAMBDA
+#endif
+
+// One rank-1 update: acc += a(:,p) * b(p,:).
 template <typename T, typename Arch, int MR, int NV>
 XSIMD_INLINE void kstep( std::array<xsimd::batch<T, Arch>, MR * NV>& acc, const T* ap, const T* bp )
 {
@@ -216,7 +222,7 @@ XSIMD_INLINE std::array<xsimd::batch<T, Arch>, MR * NV> kloop( dim_t k, const T*
 	// reference, so acc escapes and clang keeps it in memory.
 	for ( dim_t q = k / KU; q != 0; --q )
 	{
-		poet::static_for<0, KU>( [&]( auto u ) { kstep<T, Arch, MR, NV>( acc, a + u * MR, b + u * NR ); } );
+		poet::static_for<0, KU>( [&]( auto u ) BLI_XSIMD_INLINE_LAMBDA { kstep<T, Arch, MR, NV>( acc, a + u * MR, b + u * NR ); } );
 		a += KU * MR;
 		b += KU * NR;
 	}
