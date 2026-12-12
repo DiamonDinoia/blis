@@ -1,41 +1,37 @@
 name: xsimd Unix probe
 
-# Not CI. NEON float kernel on Neoverse N2: compiler comparison. The bench
-# and an instruction histogram of the xsimd float gemm kernel per compiler.
+# Not CI. Builds the opt-in xsimd kernels on hardware the laptop lacks and
+# runs test_xsimd and its bench report: NEON (Linux arm64, macOS arm64) and
+# the host x86 configuration (auto).
 on:
   push:
     branches: ['probe/**']
 
 jobs:
-  n2:
+  unix:
     strategy:
       fail-fast: false
       matrix:
-        cc: [gcc-13, gcc-14, clang-18]
-    name: n2 ${{ matrix.cc }}
-    runs-on: ubuntu-24.04-arm
+        include:
+          - { os: ubuntu-24.04-arm, config: cortexa57 }
+          - { os: macos-15, config: firestorm }
+          - { os: ubuntu-24.04, config: auto }
+          - { os: ubuntu-24.04, config: zen3 }
+    name: ${{ matrix.os }} ${{ matrix.config }}
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - name: Compilers
-        run: |
-          sudo apt-get install -y -qq g++-14 clang-18 > /dev/null
-          case ${{ matrix.cc }} in
-            gcc-*)   v=${{ matrix.cc }}; echo "CC=gcc-${v#gcc-}" >> $GITHUB_ENV; echo "CXX=g++-${v#gcc-}" >> $GITHUB_ENV ;;
-            clang-*) v=${{ matrix.cc }}; echo "CC=clang-${v#clang-}" >> $GITHUB_ENV; echo "CXX=clang++-${v#clang-}" >> $GITHUB_ENV ;;
-          esac
+      - name: Host
+        run: uname -a; (lscpu || sysctl -n machdep.cpu.brand_string) 2>/dev/null | head -20
       - name: Configure
-        run: cmake -S . -B _build -DCMAKE_BUILD_TYPE=Release -DBLIS_CONFIG=cortexa57 -DBLIS_ENABLE_XSIMD_KERNELS=ON
+        run: cmake -S . -B _build -DCMAKE_BUILD_TYPE=Release -DBLIS_CONFIG=${{ matrix.config }} -DBLIS_ENABLE_XSIMD_KERNELS=ON
       - name: Build
-        run: cmake --build _build -j 4 --target test_xsimd
-      - name: Histogram of the xsimd float 8x3v gemm kernel
-        run: |
-          cd _build
-          nm test_xsimd | grep -c 'gemmIf' || true
-          s=$(nm test_xsimd | grep 'gemmIfN5xsimd6neon64ELi8ELi3ELi1E' | awk '{print $3}')
-          echo "symbol: $s"
-          objdump -d --no-show-raw-insn --disassemble=$s test_xsimd > k.s
-          wc -l k.s
-          awk '/fmla.*\.s\[/ {lane++} /fmla.*\.4s$/ {vec++} /\tdup\t/ {dup++} /ldr\tq|ldp\tq|ld1\t/ {ldq++} /(str|stp)\tq.*sp/ {spill++} END {print "fmla-by-element",lane,"fmla-vector",vec,"dup",dup,"q-loads",ldq,"q-stores-to-sp",spill}' k.s
-          if [ "$CC" = gcc-13 ]; then cat k.s; fi
-      - name: Microkernel bench
+        run: cmake --build _build -j 4
+      - name: test_xsimd
+        run: cd _build && ctest --no-tests=error -R '^xsimd$' -V
+      - name: Report
         run: cd _build && ./test_xsimd bench
+      - if: failure() && contains(github.event.head_commit.message, '[tmate]')
+        uses: mxschmitt/action-tmate@v3
+        with:
+          limit-access-to-actor: true

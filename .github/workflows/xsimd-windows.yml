@@ -1,0 +1,75 @@
+name: xsimd Windows probe
+
+# Not CI. Builds the opt-in xsimd kernels on Windows and runs test_xsimd:
+# MinGW gcc (MSYS2 UCRT64) and clang with the MSVC ABI, one configuration
+# each (test_xsimd skips family builds). [tmate] in the commit message opens
+# an SSH session on the runner of a failed job.
+on:
+  push:
+    branches: ['probe/**']
+
+jobs:
+  mingw-gcc:
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [haswell, generic]
+    name: mingw-gcc ${{ matrix.config }}
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: git mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-python
+      - name: Configure
+        run: cmake -S . -B _build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBLIS_CONFIG=${{ matrix.config }} -DBLIS_ENABLE_XSIMD_KERNELS=ON
+      - name: Build
+        run: cmake --build _build -j 4
+      - name: test_xsimd
+        run: cd _build && ctest --no-tests=error -R '^xsimd$' -V
+      - name: Report
+        run: cd _build && ./test_xsimd bench
+      - if: failure() && contains(github.event.head_commit.message, '[tmate]')
+        uses: mxschmitt/action-tmate@v3
+        with:
+          limit-access-to-actor: true
+
+  clang-msvc:
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [haswell, generic]
+    name: clang-msvc ${{ matrix.config }}
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Tools
+        shell: bash
+        run: |
+          # The image's clang 20 is older than its MSVC STL accepts (STL1000).
+          choco upgrade llvm -y --no-progress > /dev/null
+          pip install --quiet ninja
+          clang --version
+          cmake --version
+      - name: Configure
+        shell: cmd
+        run: cmake -S . -B _build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DBLIS_CONFIG=${{ matrix.config }} -DBLIS_ENABLE_XSIMD_KERNELS=ON
+      - name: Build
+        shell: cmd
+        run: cmake --build _build -j 4
+      - name: test_xsimd
+        shell: cmd
+        run: cd _build && ctest --no-tests=error -R "^xsimd$" -V
+      - name: Report
+        shell: cmd
+        run: cd _build && test_xsimd.exe bench
+      - if: failure() && contains(github.event.head_commit.message, '[tmate]')
+        uses: mxschmitt/action-tmate@v3
+        with:
+          limit-access-to-actor: true
