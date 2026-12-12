@@ -174,6 +174,33 @@ inline void prefetch_for_write( [[maybe_unused]] const void* p )
 #endif
 }
 
+// One rank-1 update: acc += a(:,p) * b(p,:). A function, not a lambda:
+// gcc 13 for aarch64 calls a lambda here out of line and keeps acc in
+// memory (half speed on Neoverse N2), and ignores always_inline on it.
+template <typename T, typename Arch, int MR, int NV>
+XSIMD_INLINE void kstep( std::array<xsimd::batch<T, Arch>, MR * NV>& acc, const T* ap, const T* bp )
+{
+	using V = xsimd::batch<T, Arch>;
+	constexpr int L = int( V::size );
+
+	std::array<V, NV> bv;
+	poet::static_for<0, NV>( [&]( auto j ) { bv[ j ] = V::load_unaligned( bp + j * L ); } );
+
+	// NEON: A as MR / L vectors, and a by-element fma per row.
+	std::array<V, ( MR + L - 1 ) / L> av;
+	constexpr bool lane = native_target<T>.lane && MR % L == 0;
+	if constexpr ( lane )
+		poet::static_for<0, MR / L>( [&]( auto v ) { av[ v ] = V::load_unaligned( ap + v * L ); } );
+	poet::static_for<0, MR>( [&]( auto i )
+	{
+		const V ai = lane ? V( av[ i / L ].get( i % L ) ) : V( ap[ i ] );
+		poet::static_for<0, NV>( [&]( auto j )
+		{
+			acc[ i * NV + j ] = xsimd::fma( ai, bv[ j ], acc[ i * NV + j ] );
+		} );
+	} );
+}
+
 // acc = A * B over k steps, one MR x NR tile in registers, NR = NV * lanes.
 // A is packed as MR-element columns, B as NR-element rows (BBM = BBN = 1).
 // Forced inline: gemm and gemmtrsm both call it, and an out-of-line copy
@@ -181,44 +208,21 @@ inline void prefetch_for_write( [[maybe_unused]] const void* p )
 template <typename T, typename Arch, int MR, int NV, int KU>
 XSIMD_INLINE std::array<xsimd::batch<T, Arch>, MR * NV> kloop( dim_t k, const T* a, const T* b )
 {
-	using V = xsimd::batch<T, Arch>;
-	constexpr int L  = int( V::size );
-	constexpr int NR = NV * L;
+	constexpr int NR = NV * int( xsimd::batch<T, Arch>::size );
 
-	std::array<V, MR * NV> acc{};
-
-	// One rank-1 update: C_r += a(:,p) * b(p,:).
-	const auto step = [&]( const T* ap, const T* bp )
-	{
-		std::array<V, NV> bv;
-		poet::static_for<0, NV>( [&]( auto j ) { bv[ j ] = V::load_unaligned( bp + j * L ); } );
-
-		// NEON: A as MR / L vectors, and a by-element fma per row.
-		std::array<V, ( MR + L - 1 ) / L> av;
-		constexpr bool lane = native_target<T>.lane && MR % L == 0;
-		if constexpr ( lane )
-			poet::static_for<0, MR / L>( [&]( auto v ) { av[ v ] = V::load_unaligned( ap + v * L ); } );
-		poet::static_for<0, MR>( [&]( auto i )
-		{
-			const V ai = lane ? V( av[ i / L ].get( i % L ) ) : V( ap[ i ] );
-			poet::static_for<0, NV>( [&]( auto j )
-			{
-				acc[ i * NV + j ] = xsimd::fma( ai, bv[ j ], acc[ i * NV + j ] );
-			} );
-		} );
-	};
+	std::array<xsimd::batch<T, Arch>, MR * NV> acc{};
 
 	// Not poet::dynamic_for: its out-of-line tail takes the body by
 	// reference, so acc escapes and clang keeps it in memory.
 	for ( dim_t q = k / KU; q != 0; --q )
 	{
-		poet::static_for<0, KU>( [&]( auto u ) { step( a + u * MR, b + u * NR ); } );
+		poet::static_for<0, KU>( [&]( auto u ) { kstep<T, Arch, MR, NV>( acc, a + u * MR, b + u * NR ); } );
 		a += KU * MR;
 		b += KU * NR;
 	}
 	for ( dim_t q = k % KU; q != 0; --q )
 	{
-		step( a, b );
+		kstep<T, Arch, MR, NV>( acc, a, b );
 		a += MR;
 		b += NR;
 	}
