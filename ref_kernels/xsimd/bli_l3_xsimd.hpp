@@ -183,6 +183,19 @@ inline void prefetch_for_write( [[maybe_unused]] const void* p )
 #define BLI_XSIMD_FLATTEN
 #endif
 
+// f( i, j ) on each element of the m x n tile of C, in storage order: a
+// column-stored C (trsm) written row by row costs a cache line per store.
+template <typename F>
+XSIMD_INLINE void each_ij( dim_t m, dim_t n, inc_t rs_c, inc_t cs_c, F f )
+{
+	if ( rs_c < cs_c )
+		for ( dim_t j = 0; j < n; ++j )
+			for ( dim_t i = 0; i < m; ++i ) f( i, j );
+	else
+		for ( dim_t i = 0; i < m; ++i )
+			for ( dim_t j = 0; j < n; ++j ) f( i, j );
+}
+
 // acc = A * B over k steps, one MR x NR tile in registers, NR = NV * lanes.
 // A is packed as MR-element columns, B as NR-element rows (BBM = BBN = 1).
 // Forced inline: gemm and gemmtrsm both call it, and an out-of-line copy
@@ -313,12 +326,11 @@ BLI_XSIMD_FLATTEN void gemm
 		} );
 	} );
 
-	for ( dim_t i = 0; i < m; ++i )
-		for ( dim_t j = 0; j < n; ++j )
-		{
-			T& cij = c[ i * rs_c + j * cs_c ];
-			cij = beta_s == T( 0 ) ? ct[ i * NR + j ] : beta_s * cij + ct[ i * NR + j ];
-		}
+	each_ij( m, n, rs_c, cs_c, [&]( dim_t i, dim_t j )
+	{
+		T& cij = c[ i * rs_c + j * cs_c ];
+		cij = beta_s == T( 0 ) ? ct[ i * NR + j ] : beta_s * cij + ct[ i * NR + j ];
+	} );
 }
 
 // b11 := inv(a11) * ( alpha * b11 - a1x * bx1 ) and C := b11 on the m x n
@@ -396,9 +408,7 @@ BLI_XSIMD_FLATTEN void gemmtrsm
 		} );
 		return;
 	}
-	for ( dim_t i = 0; i < m; ++i )
-		for ( dim_t j = 0; j < n; ++j )
-			c[ i * rs_c + j * cs_c ] = b11[ i * NR + j ];
+	each_ij( m, n, rs_c, cs_c, [&]( dim_t i, dim_t j ) { c[ i * rs_c + j * cs_c ] = b11[ i * NR + j ]; } );
 }
 
 } // namespace
